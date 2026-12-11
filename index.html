@@ -85,6 +85,7 @@
         <p class="hint">Ein Gerät gibt Tempo und Start vor (Master), die anderen folgen (Client) und zeigen nur Bild und Ton. Der Client scannt nur den QR-Code des Masters. Zum Verbindungsaufbau wird kurz der öffentliche Dienst ntfy.sh genutzt (nur technische Verbindungsdaten); die Geräte sprechen danach direkt miteinander, am besten im selben WLAN.</p>
         <button class="big" id="roleMaster">Master – Tempo vorgeben</button>
         <button class="big alt" id="roleClient">Client – dem Master folgen</button>
+        <button class="small-btn" id="shareHome">Link zur App teilen</button>
       </div>
 
       <div class="view" data-view="master">
@@ -92,6 +93,7 @@
         <p class="step">Der Client wählt „Client“ und scannt diesen Code (oder fügt ihn ein):</p>
         <div class="qrbox"><canvas id="offerQr"></canvas><span id="offerBusy">Code wird erzeugt …</span></div>
         <p class="hint" id="masterWait"></p>
+        <button class="small-btn" id="shareMaster">Link zur App teilen (für den Client)</button>
         <details id="manualBox">
           <summary>Verbindet nicht? Manuell verbinden</summary>
           <div class="manual">

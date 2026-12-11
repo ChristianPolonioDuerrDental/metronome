@@ -299,6 +299,19 @@ async function copyText(text) {
   catch { setMsg('Kopieren nicht möglich – bitte Code manuell übertragen.'); }
 }
 
+// Adresse der laufenden App (ohne Parameter), relativ zur aktuellen Seite – unabhängig vom Hosting-Ort
+const appUrl = () => new URL('./', location.href).href;
+
+async function shareLink() {
+  const url = appUrl();
+  if (navigator.share) {
+    try { await navigator.share({ title: 'Metronom', text: 'Metronom – hier öffnen und als Client beitreten:', url }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  await copyText(url);
+  setMsg('Link kopiert: ' + url);
+}
+
 let offerCode = '', answerCode = '';
 
 async function showMaster(reuse) {
@@ -425,6 +438,8 @@ dlg.addEventListener('close', stopScan);
 dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
 
 $('roleMaster').addEventListener('click', () => showMaster());
+$('shareHome').addEventListener('click', shareLink);
+$('shareMaster').addEventListener('click', shareLink);
 $('roleClient').addEventListener('click', () => {
   unlockAudio();   // Nutzergeste: Audio schon jetzt entsperren, der Scan dauert evtl. länger
   show('client');

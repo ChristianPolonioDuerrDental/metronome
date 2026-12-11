@@ -82,30 +82,34 @@
       </header>
 
       <div class="view" data-view="home">
-        <p class="hint">Ein Gerät gibt Tempo und Start vor (Master), die anderen folgen (Client) und zeigen nur Bild und Ton. Die Geräte verbinden sich direkt miteinander, am besten im selben WLAN.</p>
+        <p class="hint">Ein Gerät gibt Tempo und Start vor (Master), die anderen folgen (Client) und zeigen nur Bild und Ton. Der Client scannt nur den QR-Code des Masters. Zum Verbindungsaufbau wird kurz der öffentliche Dienst ntfy.sh genutzt (nur technische Verbindungsdaten); die Geräte sprechen danach direkt miteinander, am besten im selben WLAN.</p>
         <button class="big" id="roleMaster">Master – Tempo vorgeben</button>
         <button class="big alt" id="roleClient">Client – dem Master folgen</button>
       </div>
 
       <div class="view" data-view="master">
         <p class="hint" id="masterCount"></p>
-        <p class="step"><b>1.</b> Der Client wählt „Client“ und scannt diesen Code (oder fügt ihn ein):</p>
+        <p class="step">Der Client wählt „Client“ und scannt diesen Code (oder fügt ihn ein):</p>
         <div class="qrbox"><canvas id="offerQr"></canvas><span id="offerBusy">Code wird erzeugt …</span></div>
-        <button class="small-btn" id="offerCopy">Code kopieren</button>
-        <p class="step"><b>2.</b> Dann den Antwort-Code des Clients einlesen:</p>
-        <div class="row">
-          <button class="small-btn" id="answerScan">Scannen</button>
-        </div>
-        <div class="row">
-          <input id="answerIn" placeholder="Antwort-Code einfügen" autocomplete="off" autocapitalize="off" spellcheck="false">
-          <button class="small-btn" id="answerGo">Verbinden</button>
-        </div>
+        <p class="hint" id="masterWait"></p>
+        <details id="manualBox">
+          <summary>Verbindet nicht? Manuell verbinden</summary>
+          <div class="manual">
+            <button class="small-btn" id="offerCopy">Master-Code kopieren</button>
+            <p class="step">Dann den Antwort-Code des Clients einlesen:</p>
+            <div class="row"><button class="small-btn" id="answerScan">Scannen</button></div>
+            <div class="row">
+              <input id="answerIn" placeholder="Antwort-Code einfügen" autocomplete="off" autocapitalize="off" spellcheck="false">
+              <button class="small-btn" id="answerGo">Verbinden</button>
+            </div>
+          </div>
+        </details>
         <button class="small-btn danger" id="masterEnd">Synchronisation beenden</button>
       </div>
 
       <div class="view" data-view="client">
         <div id="clientStep1">
-          <p class="step"><b>1.</b> Code des Masters einlesen:</p>
+          <p class="step">Code des Masters scannen (oder einfügen):</p>
           <div class="row"><button class="small-btn" id="offerScan">Scannen</button></div>
           <div class="row">
             <input id="offerIn" placeholder="Master-Code einfügen" autocomplete="off" autocapitalize="off" spellcheck="false">
@@ -113,10 +117,11 @@
           </div>
         </div>
         <div id="clientStep2" hidden>
-          <p class="step"><b>2.</b> Diesen Antwort-Code beim Master einlesen:</p>
-          <div class="qrbox"><canvas id="answerQr"></canvas></div>
-          <button class="small-btn" id="answerCopy">Code kopieren</button>
-          <p class="hint" id="clientWait">Warte auf Verbindung …</p>
+          <p class="hint" id="clientWait">Verbindung wird vorbereitet …</p>
+          <div id="clientManual" hidden>
+            <div class="qrbox"><canvas id="answerQr"></canvas></div>
+            <button class="small-btn" id="answerCopy">Antwort-Code kopieren</button>
+          </div>
         </div>
         <button class="small-btn" id="clientBack">Zurück</button>
       </div>

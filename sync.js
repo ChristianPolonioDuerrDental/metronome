@@ -1,18 +1,24 @@
 'use strict';
 
-/* Master/Client-Synchronisation per WebRTC-DataChannel (Peer-to-Peer, ohne eigenen Server).
-   Der Verbindungsaufbau läuft über kurze Codes (QR oder Text), die zwischen den Geräten
-   ausgetauscht werden. Danach sendet der Master nur das Taktraster (Tempo + Ankerzeitpunkt);
-   die Clients berechnen Klicks und Animation selbst und gleichen ihre Uhr per Ping/Pong ab. */
+/* Master/Client-Synchronisation per WebRTC-DataChannel (Peer-to-Peer).
+   Der Master zeigt einen QR-Code mit seinen Verbindungsdaten und einem zufälligen Geheim-Topic.
+   Der Client scannt ihn und schickt seine Antwort über einen öffentlichen Relay (ntfy.sh) an dieses
+   Topic zurück; der Master wartet dort darauf. Es ist also nur ein Scan nötig. Der Relay sieht nur
+   technische Verbindungsdaten. Ohne Internet/Relay gibt es den manuellen Austausch beider Codes.
+   Danach sendet der Master nur das Taktraster (Tempo + Ankerzeitpunkt); die Clients berechnen Klicks
+   und Animation selbst und gleichen ihre Uhr per Ping/Pong ab. */
 
 const ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+const RELAY = 'https://ntfy.sh/';
 
 /* ---------- Kompakte Signalisierung ---------- */
 // Statt der ganzen SDP (~500 Bytes+) wird nur ausgetauscht, was für eine DataChannel-Verbindung nötig ist.
 const toB64u = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const fromB64u = (s) => [...atob(s.replace(/-/g, '+').replace(/_/g, '/'))].map((c) => c.charCodeAt(0));
+const newTopic = () => 'metronome-' + toB64u(crypto.getRandomValues(new Uint8Array(16)));
 
-function encodeSignal(sdp) {
+// Format: M1|ufrag|pwd|fingerprint|kandidaten   bzw.   M2|topic|ufrag|pwd|fingerprint|kandidaten
+function encodeSignal(sdp, topic) {
   const get = (re) => (sdp.match(re) || [])[1];
   const u = get(/a=ice-ufrag:(\S+)/), p = get(/a=ice-pwd:(\S+)/), fp = get(/a=fingerprint:sha-256 (\S+)/);
   if (!u || !p || !fp) throw new Error('Unerwartetes Verbindungsformat');
@@ -20,14 +26,16 @@ function encodeSignal(sdp) {
     .filter((m) => m[1] === '1' && m[2].toLowerCase() === 'udp' && !/^fe80/i.test(m[3]))
     .slice(0, 5)
     .map((m) => `${m[3]}/${m[4]}/${m[5] === 'host' ? 'h' : 's'}`);
-  return ['M1', u, p, toB64u(fp.split(':').map((h) => parseInt(h, 16))), cands.join(',')].join('|');
+  return [...(topic ? ['M2', topic] : ['M1']), u, p, toB64u(fp.split(':').map((h) => parseInt(h, 16))), cands.join(',')].join('|');
 }
 
 function decodeSignal(text) {
   const parts = text.trim().split('|');
-  if (parts[0] !== 'M1' || parts.length < 5) throw new Error('Ungültiger Code');
-  const fp = fromB64u(parts[3]).map((b) => b.toString(16).padStart(2, '0').toUpperCase()).join(':');
-  return { u: parts[1], p: parts[2], fp, c: parts[4] ? parts[4].split(',').map((x) => x.split('/')) : [] };
+  const topic = parts[0] === 'M2' ? parts[1] : null;
+  const rest = parts.slice(parts[0] === 'M2' ? 2 : 1);
+  if (!['M1', 'M2'].includes(parts[0]) || rest.length < 4) throw new Error('Ungültiger Code');
+  const fp = fromB64u(rest[2]).map((b) => b.toString(16).padStart(2, '0').toUpperCase()).join(':');
+  return { topic, u: rest[0], p: rest[1], fp, c: rest[3] ? rest[3].split(',').map((x) => x.split('/')) : [] };
 }
 
 function buildSdp(type, d) {
@@ -57,15 +65,26 @@ function newLink() {
   const pc = new RTCPeerConnection(ICE);
   // Vorab vereinbarter Kanal: auf beiden Seiten identisch, kein ondatachannel nötig
   const ch = pc.createDataChannel('metronome', { negotiated: true, id: 0 });
-  return { pc, ch };
+  return { pc, ch, es: null };
 }
+
+function closeLink(l) {
+  l.es?.close(); l.es = null;
+  l.pc.close();
+}
+
+const relaySend = async (topic, text) => {
+  const r = await fetch(RELAY + topic, { method: 'POST', body: text });
+  if (!r.ok) throw new Error('Relay-Fehler ' + r.status);
+};
 
 /* ---------- Master ---------- */
 let pending = null;
 
 async function masterOffer() {
-  pending?.pc.close();
+  if (pending) closeLink(pending);
   const link = pending = newLink();
+  link.topic = newTopic();
   link.ch.onopen = () => masterOpened(link);
   link.ch.onmessage = (e) => {
     const m = JSON.parse(e.data);
@@ -78,7 +97,29 @@ async function masterOffer() {
   await link.pc.setLocalDescription(await link.pc.createOffer());
   await gathered(link.pc);
   if (pending !== link) return null;
-  return encodeSignal(link.pc.localDescription.sdp);
+  listenForAnswer(link);
+  return encodeSignal(link.pc.localDescription.sdp, link.topic);
+}
+
+// Wartet auf die Antwort des Clients über den Relay (Ein-Scan-Verfahren)
+function listenForAnswer(link) {
+  if (typeof EventSource === 'undefined') return;
+  const es = link.es = new EventSource(`${RELAY}${link.topic}/sse`);
+  es.onopen = () => { $('masterWait').textContent = 'Warte auf den Client …'; };
+  es.onerror = () => {
+    $('masterWait').textContent = 'Relay nicht erreichbar – bitte manuell verbinden (unten).';
+    $('manualBox').open = true;
+  };
+  es.onmessage = async (e) => {
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
+    if (msg.event !== 'message' || !msg.message || link.pc.signalingState !== 'have-local-offer') return;
+    try {
+      setMsg('Antwort erhalten – verbinde …');
+      await link.pc.setRemoteDescription({ type: 'answer', sdp: buildSdp('answer', decodeSignal(msg.message)) });
+      es.close();   // Antwort angenommen, Relay wird nicht mehr gebraucht
+    } catch (err) { setMsg('Fehler: ' + err.message); }
+  };
 }
 
 async function masterAnswer(text) {
@@ -87,6 +128,7 @@ async function masterAnswer(text) {
 }
 
 function masterOpened(link) {
+  link.es?.close();
   if (pending === link) pending = null;
   peers.push(link);
   link.ch.send(JSON.stringify(snapshot()));
@@ -97,19 +139,20 @@ function masterOpened(link) {
 function masterDropped(link) {
   const i = peers.indexOf(link);
   if (i >= 0) peers.splice(i, 1);
-  link.pc.close();
+  closeLink(link);
   updateSyncUI();
 }
 
 function masterEnd() {
-  pending?.pc.close(); pending = null;
-  peers.splice(0).forEach((l) => l.pc.close());
+  if (pending) closeLink(pending);
+  pending = null;
+  peers.splice(0).forEach(closeLink);
   role = 'solo';
   updateSyncUI();
 }
 
 /* ---------- Client ---------- */
-let link = null, clockTimer = null, pingCount = 0, samples = [];
+let link = null, clockTimer = null, pingCount = 0, samples = [], manualTimer = null;
 
 async function clientJoin(text) {
   initAudio();                       // innerhalb der Nutzergeste: Audio entsperren (auch iOS)
@@ -127,11 +170,12 @@ async function clientJoin(text) {
   await l.pc.setRemoteDescription({ type: 'offer', sdp: buildSdp('offer', d) });
   await l.pc.setLocalDescription(await l.pc.createAnswer());
   await gathered(l.pc);
-  return encodeSignal(l.pc.localDescription.sdp);
+  return { code: encodeSignal(l.pc.localDescription.sdp), topic: d.topic };
 }
 
 function clientOpened(l) {
   if (link !== l) return;
+  clearTimeout(manualTimer);
   role = 'client';
   clock.offset = null; samples = []; pingCount = 0;
   lockControls(true);
@@ -191,7 +235,8 @@ function clientClosed(l) {
 
 function leaveClient(keepAudio) {
   const l = link; link = null;
-  if (l) { l.ch.onclose = null; l.pc.close(); }
+  clearTimeout(manualTimer);
+  if (l) { l.ch.onclose = null; closeLink(l); }
   clockTimer?.stop(); clockTimer = null;
   const was = role === 'client';
   role = 'solo';
@@ -256,11 +301,16 @@ async function copyText(text) {
 
 let offerCode = '', answerCode = '';
 
-async function showMaster() {
+async function showMaster(reuse) {
   role = 'master';
   show('master');
   updateSyncUI();
   $('answerIn').value = '';
+  // Noch offenen, unbenutzten Code beim erneuten Öffnen des Dialogs weiterverwenden
+  if (reuse === true && offerCode && pending?.pc.signalingState === 'have-local-offer') {
+    $('offerBusy').hidden = true;
+    return;
+  }
   $('offerBusy').hidden = false;
   offerCode = '';
   try {
@@ -269,6 +319,7 @@ async function showMaster() {
     offerCode = code;
     drawQr($('offerQr'), code);
     $('offerBusy').hidden = true;
+    $('masterWait').textContent = 'Warte auf den Client …';
   } catch (e) { setMsg('Fehler: ' + e.message); }
 }
 
@@ -303,7 +354,7 @@ async function scanCode(back, onCode) {
       cv.width = v.videoWidth * s; cv.height = v.videoHeight * s;
       cx.drawImage(v, 0, 0, cv.width, cv.height);
       const r = jsQR(cx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: 'dontInvert' });
-      if (r && r.data.startsWith('M1|')) { stopScan(); onCode(r.data); return; }
+      if (r && /^M[12]\|/.test(r.data)) { stopScan(); onCode(r.data); return; }
     }
     setTimeout(loop, 90);
   };
@@ -324,24 +375,47 @@ async function doAnswer(code) {
   } catch (e) { setMsg('Fehler: ' + e.message); }
 }
 
+function unlockAudio() {
+  initAudio();
+  ctx.resume();
+  keepAlive.play().catch(() => {});
+}
+
 async function doOffer(code) {
   show('client');
   $('clientStep1').hidden = true;
   $('clientStep2').hidden = false;
-  $('clientWait').textContent = 'Antwort-Code wird erzeugt …';
+  $('clientManual').hidden = true;
+  $('clientWait').textContent = 'Verbindung wird vorbereitet …';
   try {
-    answerCode = await clientJoin(code);
+    const { code: ans, topic } = await clientJoin(code);
+    answerCode = ans;
     drawQr($('answerQr'), answerCode);
-    $('clientWait').textContent = 'Warte auf den Master …';
+    let sent = false;
+    if (topic) {
+      try { await relaySend(topic, answerCode); sent = true; } catch { /* manueller Rückfall unten */ }
+    }
+    if (sent) {
+      $('clientWait').textContent = 'Verbinde mit dem Master …';
+      // Falls es nicht klappt: Antwort-Code zum manuellen Einlesen anbieten
+      manualTimer = setTimeout(revealManual, 12000);
+    } else {
+      revealManual();
+    }
   } catch (e) {
     $('clientStep1').hidden = false; $('clientStep2').hidden = true;
     setMsg('Fehler: ' + e.message);
   }
 }
 
+function revealManual() {
+  $('clientWait').textContent = 'Keine automatische Verbindung. Bitte den Antwort-Code beim Master einlesen (manuell):';
+  $('clientManual').hidden = false;
+}
+
 $('syncBtn').addEventListener('click', () => {
   dlg.showModal();
-  if (role === 'master') showMaster();
+  if (role === 'master') showMaster(true);
   else if (role === 'client') show('client-on');
   else show('home');
   updateSyncUI();
@@ -350,8 +424,9 @@ $('syncClose').addEventListener('click', () => dlg.close());
 dlg.addEventListener('close', stopScan);
 dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
 
-$('roleMaster').addEventListener('click', showMaster);
+$('roleMaster').addEventListener('click', () => showMaster());
 $('roleClient').addEventListener('click', () => {
+  unlockAudio();   // Nutzergeste: Audio schon jetzt entsperren, der Scan dauert evtl. länger
   show('client');
   $('clientStep1').hidden = false; $('clientStep2').hidden = true;
   $('offerIn').value = '';
@@ -362,7 +437,7 @@ $('answerCopy').addEventListener('click', () => copyText(answerCode));
 $('answerGo').addEventListener('click', () => doAnswer($('answerIn').value));
 $('offerGo').addEventListener('click', () => doOffer($('offerIn').value));
 $('answerScan').addEventListener('click', () => scanCode('master', doAnswer));
-$('offerScan').addEventListener('click', () => scanCode('client', doOffer));
+$('offerScan').addEventListener('click', () => { unlockAudio(); scanCode('client', doOffer); });
 $('scanCancel').addEventListener('click', () => { stopScan(); show(scanBack); });
 $('masterEnd').addEventListener('click', () => { masterEnd(); show('home'); });
 $('clientLeave').addEventListener('click', () => { leaveClient(); dlg.close(); });

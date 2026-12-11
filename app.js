@@ -276,14 +276,41 @@ $('volume').addEventListener('input', (e) => {
 });
 $('play').addEventListener('click', () => (S.running ? stop() : start()));
 
-let taps = [];
+/* Tap-Tempo: robust gegen Ausreißer.
+   - Schätzung per Theil-Sen (Median aller paarweisen Schlag-Abstände) über die letzten 12 Taps:
+     ein einzelner zu früher/später Tap verschiebt das Ergebnis kaum.
+   - Doppeltipps (viel zu kurzer Abstand) werden ignoriert, ein ausgelassener Schlag wird als
+     zwei Schläge gezählt, eine lange Pause startet neu. */
+const TAP_WINDOW = 12, TAP_MIN = 3;
+let taps = [];   // { t: Zeit in ms, n: Schlagnummer }
+
+function tapEstimate(list) {
+  const slopes = [];
+  for (let i = 0; i < list.length; i++) {
+    for (let j = i + 1; j < list.length; j++) slopes.push((list[j].t - list[i].t) / (list[j].n - list[i].n));
+  }
+  slopes.sort((a, b) => a - b);
+  const m = slopes.length >> 1;
+  return slopes.length % 2 ? slopes[m] : (slopes[m - 1] + slopes[m]) / 2;
+}
+
+function tapRegister(now) {
+  let n = 0;
+  if (taps.length) {
+    const last = taps[taps.length - 1], gap = now - last.t;
+    const ref = taps.length >= TAP_MIN ? tapEstimate(taps) : null;
+    if (gap > 2500 || (ref && gap / ref > 3.5)) taps = [];
+    else if (ref && gap / ref < 0.45) return;                       // versehentlicher Doppeltipp
+    else n = last.n + (ref && gap / ref > 1.5 ? Math.round(gap / ref) : 1);
+  }
+  taps.push({ t: now, n });
+  taps = taps.slice(-TAP_WINDOW);
+  if (taps.length >= TAP_MIN) setBpm(60000 / tapEstimate(taps));
+}
+
 $('tap').addEventListener('pointerdown', (e) => {
   e.preventDefault();
-  const now = performance.now();
-  if (taps.length && now - taps[taps.length - 1] > 2000) taps = [];
-  taps.push(now);
-  taps = taps.slice(-8);
-  if (taps.length >= 2) setBpm(60000 / ((taps[taps.length - 1] - taps[0]) / (taps.length - 1)));
+  tapRegister(e.timeStamp);   // Ereigniszeit statt Zeit im Handler: unabhängig von Verzögerungen
 });
 
 document.addEventListener('keydown', (e) => {

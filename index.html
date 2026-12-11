@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#07080d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Metronom</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-theme="orbit">
+  <div class="bg"></div>
+  <main class="app">
+    <nav class="themes" id="themes" aria-label="Visualisierung">
+      <button data-theme="orbit" class="chip active">Orbit</button>
+      <button data-theme="pendulum" class="chip">Pendel</button>
+      <button data-theme="pulse" class="chip">Pulse</button>
+      <button data-theme="beam" class="chip">Beam</button>
+      <button id="syncBtn" class="chip sync">⇄ Sync</button>
+    </nav>
+
+    <section class="stage" id="stage">
+      <canvas id="canvas"></canvas>
+      <div class="readout">
+        <div class="bpm" id="bpmValue">120</div>
+        <div class="tempo-name" id="tempoName">Allegro</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="tempo-row">
+        <button class="round" id="bpmMinus" aria-label="Langsamer">−</button>
+        <input type="range" id="bpmSlider" min="20" max="300" step="1" value="120" aria-label="Tempo">
+        <button class="round" id="bpmPlus" aria-label="Schneller">+</button>
+      </div>
+
+      <div class="options">
+        <div class="opt">
+          <span class="lbl">Takt</span>
+          <div class="stepper">
+            <button id="beatsMinus" aria-label="Weniger Schläge">−</button>
+            <span id="beatsValue">4</span>
+            <button id="beatsPlus" aria-label="Mehr Schläge">+</button>
+          </div>
+        </div>
+        <div class="opt">
+          <span class="lbl">Unterteilung</span>
+          <div class="seg" id="subdiv">
+            <button data-v="1" class="active">♩</button>
+            <button data-v="2">♪♪</button>
+            <button data-v="3">3</button>
+            <button data-v="4">16</button>
+          </div>
+        </div>
+        <div class="opt">
+          <span class="lbl">Lautstärke</span>
+          <input type="range" id="volume" min="0" max="1" step="0.01" value="0.8" aria-label="Lautstärke">
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="tap" id="tap">Tap</button>
+        <button class="play" id="play" aria-label="Start/Stopp">
+          <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+          <svg class="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+        </button>
+        <div class="spacer"></div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="syncDlg">
+    <div class="sheet">
+      <header>
+        <h2 id="syncTitle">Geräte synchronisieren</h2>
+        <button class="round small" id="syncClose" aria-label="Schließen">×</button>
+      </header>
+
+      <div class="view" data-view="home">
+        <p class="hint">Ein Gerät gibt Tempo und Start vor (Master), die anderen folgen (Client) und zeigen nur Bild und Ton. Die Geräte verbinden sich direkt miteinander, am besten im selben WLAN.</p>
+        <button class="big" id="roleMaster">Master – Tempo vorgeben</button>
+        <button class="big alt" id="roleClient">Client – dem Master folgen</button>
+      </div>
+
+      <div class="view" data-view="master">
+        <p class="hint" id="masterCount"></p>
+        <p class="step"><b>1.</b> Der Client wählt „Client“ und scannt diesen Code (oder fügt ihn ein):</p>
+        <div class="qrbox"><canvas id="offerQr"></canvas><span id="offerBusy">Code wird erzeugt …</span></div>
+        <button class="small-btn" id="offerCopy">Code kopieren</button>
+        <p class="step"><b>2.</b> Dann den Antwort-Code des Clients einlesen:</p>
+        <div class="row">
+          <button class="small-btn" id="answerScan">Scannen</button>
+        </div>
+        <div class="row">
+          <input id="answerIn" placeholder="Antwort-Code einfügen" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button class="small-btn" id="answerGo">Verbinden</button>
+        </div>
+        <button class="small-btn danger" id="masterEnd">Synchronisation beenden</button>
+      </div>
+
+      <div class="view" data-view="client">
+        <div id="clientStep1">
+          <p class="step"><b>1.</b> Code des Masters einlesen:</p>
+          <div class="row"><button class="small-btn" id="offerScan">Scannen</button></div>
+          <div class="row">
+            <input id="offerIn" placeholder="Master-Code einfügen" autocomplete="off" autocapitalize="off" spellcheck="false">
+            <button class="small-btn" id="offerGo">Weiter</button>
+          </div>
+        </div>
+        <div id="clientStep2" hidden>
+          <p class="step"><b>2.</b> Diesen Antwort-Code beim Master einlesen:</p>
+          <div class="qrbox"><canvas id="answerQr"></canvas></div>
+          <button class="small-btn" id="answerCopy">Code kopieren</button>
+          <p class="hint" id="clientWait">Warte auf Verbindung …</p>
+        </div>
+        <button class="small-btn" id="clientBack">Zurück</button>
+      </div>
+
+      <div class="view" data-view="scan">
+        <video id="scanVideo" playsinline muted></video>
+        <p class="hint">Code in den Rahmen halten …</p>
+        <button class="small-btn" id="scanCancel">Abbrechen</button>
+      </div>
+
+      <div class="view" data-view="client-on">
+        <p class="hint" id="clientInfo">Verbunden. Tempo und Start kommen vom Master.</p>
+        <button class="small-btn danger" id="clientLeave">Verbindung trennen</button>
+      </div>
+
+      <p class="msg" id="syncMsg" role="status"></p>
+    </div>
+  </dialog>
+  <script src="vendor/qrcode.js"></script>
+  <script src="app.js"></script>
+  <script src="sync.js"></script>
+</body>
+</html>

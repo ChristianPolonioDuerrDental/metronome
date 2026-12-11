@@ -30,6 +30,9 @@ function encodeSignal(sdp, topic) {
 }
 
 function decodeSignal(text) {
+  // Akzeptiert auch einen kompletten Beitritts-Link (…#join=<Code>)
+  const link = text.match(/[#&?]join=([^&\s]+)/);
+  if (link) text = decodeURIComponent(link[1]);
   const parts = text.trim().split('|');
   const topic = parts[0] === 'M2' ? parts[1] : null;
   const rest = parts.slice(parts[0] === 'M2' ? 2 : 1);
@@ -264,7 +267,7 @@ let scanStream = null, scanning = false, scanBack = 'home';
 
 function show(view) {
   dlg.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.dataset.view === view));
-  $('syncTitle').textContent = { home: 'Geräte synchronisieren', master: 'Master', client: 'Client', scan: 'Code scannen', 'client-on': 'Client' }[view];
+  $('syncTitle').textContent = { home: 'Geräte synchronisieren', master: 'Master', client: 'Client', scan: 'Code scannen', 'client-on': 'Client', join: 'Einladung' }[view];
   setMsg('');
 }
 function setMsg(t) { $('syncMsg').textContent = t; }
@@ -312,7 +315,11 @@ async function shareLink() {
   setMsg('Link kopiert: ' + url);
 }
 
-let offerCode = '', answerCode = '';
+let offerCode = '', offerUrl = '', answerCode = '';
+
+// Der Master-QR ist ein normaler Link: Die Kamera-App öffnet die App und diese startet den Beitritt.
+// Die Verbindungsdaten stehen im #-Teil und werden dadurch nie an einen Server gesendet.
+const joinUrl = (code) => `${appUrl()}#join=${encodeURIComponent(code)}`;
 
 async function showMaster(reuse) {
   role = 'master';
@@ -330,7 +337,8 @@ async function showMaster(reuse) {
     const code = await masterOffer();
     if (code === null) return;
     offerCode = code;
-    drawQr($('offerQr'), code);
+    offerUrl = joinUrl(code);
+    drawQr($('offerQr'), offerUrl);
     $('offerBusy').hidden = true;
     $('masterWait').textContent = 'Warte auf den Client …';
   } catch (e) { setMsg('Fehler: ' + e.message); }
@@ -367,7 +375,7 @@ async function scanCode(back, onCode) {
       cv.width = v.videoWidth * s; cv.height = v.videoHeight * s;
       cx.drawImage(v, 0, 0, cv.width, cv.height);
       const r = jsQR(cx.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, { inversionAttempts: 'dontInvert' });
-      if (r && /^M[12]\|/.test(r.data)) { stopScan(); onCode(r.data); return; }
+      if (r && (/^M[12]\|/.test(r.data) || /[#&?]join=/.test(r.data))) { stopScan(); onCode(r.data); return; }
     }
     setTimeout(loop, 90);
   };
@@ -447,7 +455,7 @@ $('roleClient').addEventListener('click', () => {
   $('offerIn').value = '';
 });
 $('clientBack').addEventListener('click', () => { leaveClient(); show('home'); });
-$('offerCopy').addEventListener('click', () => copyText(offerCode));
+$('offerCopy').addEventListener('click', () => copyText(offerUrl));
 $('answerCopy').addEventListener('click', () => copyText(answerCode));
 $('answerGo').addEventListener('click', () => doAnswer($('answerIn').value));
 $('offerGo').addEventListener('click', () => doOffer($('offerIn').value));
@@ -456,5 +464,26 @@ $('offerScan').addEventListener('click', () => { unlockAudio(); scanCode('client
 $('scanCancel').addEventListener('click', () => { stopScan(); show(scanBack); });
 $('masterEnd').addEventListener('click', () => { masterEnd(); show('home'); });
 $('clientLeave').addEventListener('click', () => { leaveClient(); dlg.close(); });
+
+// Einladung per Link/QR (Kamera-App): Beitritt vorbereiten. Ein Tippen ist nötig, weil Browser
+// Audio nur nach einer Nutzergeste freigeben.
+let inviteCode = '';
+$('joinGo').addEventListener('click', () => { unlockAudio(); doOffer(inviteCode); });
+$('joinCancel').addEventListener('click', () => { inviteCode = ''; dlg.close(); });
+(() => {
+  const m = location.hash.match(/[#&]join=([^&]+)/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);   // Code nicht in der Adresszeile/Historie belassen
+  dlg.showModal();
+  try {
+    inviteCode = decodeURIComponent(m[1]);
+    decodeSignal(inviteCode);
+    show('join');
+  } catch {
+    inviteCode = '';
+    show('home');
+    setMsg('Der Einladungslink ist ungültig.');
+  }
+})();
 
 updateSyncUI();

@@ -90,14 +90,14 @@
 
       <div class="view" data-view="master">
         <p class="hint" id="masterCount"></p>
-        <p class="step">Der Client wählt „Client“ und scannt diesen Code (oder fügt ihn ein):</p>
+        <p class="step">Der Client scannt diesen Code mit der Kamera-App (oder in der App unter „Client“):</p>
         <div class="qrbox"><canvas id="offerQr"></canvas><span id="offerBusy">Code wird erzeugt …</span></div>
         <p class="hint" id="masterWait"></p>
         <button class="small-btn" id="shareMaster">Link zur App teilen (für den Client)</button>
         <details id="manualBox">
           <summary>Verbindet nicht? Manuell verbinden</summary>
           <div class="manual">
-            <button class="small-btn" id="offerCopy">Master-Code kopieren</button>
+            <button class="small-btn" id="offerCopy">Beitritts-Link kopieren</button>
             <p class="step">Dann den Antwort-Code des Clients einlesen:</p>
             <div class="row"><button class="small-btn" id="answerScan">Scannen</button></div>
             <div class="row">
@@ -132,6 +132,12 @@
         <video id="scanVideo" playsinline muted></video>
         <p class="hint">Code in den Rahmen halten …</p>
         <button class="small-btn" id="scanCancel">Abbrechen</button>
+      </div>
+
+      <div class="view" data-view="join">
+        <p class="hint">Du wurdest zu einem Metronom eingeladen. Tempo und Start kommen vom Master, dein Gerät zeigt nur Bild und Ton.</p>
+        <button class="big" id="joinGo">Beitreten</button>
+        <button class="small-btn" id="joinCancel">Abbrechen</button>
       </div>
 
       <div class="view" data-view="client-on">

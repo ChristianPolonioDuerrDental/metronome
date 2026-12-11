@@ -41,7 +41,9 @@ let absStep = 0;                   // nächster einzuplanender Schritt
 let lastPerf = 0;                  // Zeit des zuletzt behandelten Schritts (ms, lokal)
 let M = null;                      // Abbildung: Audio-Zeit (s) = performance.now()/1000 + M
 let calibN = 0, calibSum = 0;
-const CALIB_TICKS = 6;             // ~125 ms Messphase nach dem Start, bevor Klicks eingeplant werden
+let calibTicks = 6;                // Messphase nach dem Start (Ticks à 25 ms), bevor Klicks eingeplant werden
+// Direkt nach dem Erzeugen/Fortsetzen des AudioContext ist die Latenz-Auskunft ungenau: länger messen
+const coldAudio = () => ctx.currentTime < 3;
 
 const shift = () => (role === 'client' ? clock.offset || 0 : 0);
 const stepMs = () => 60000 / G.bpm / G.subdiv;
@@ -112,10 +114,10 @@ function scheduler() {
   // Die Abbildung wird zuerst über mehrere Messungen gemittelt (Rauschen der Audio-Uhr) und danach
   // nur noch minimal nachgeführt, damit sie weder das Tempo verfälscht noch Jitter erzeugt.
   const m = sampleM();
-  if (calibN < CALIB_TICKS) {
+  if (calibN < calibTicks) {
     calibSum += m; calibN++;
     M = calibSum / calibN;
-    if (calibN < CALIB_TICKS) return;
+    if (calibN < calibTicks) return;
   } else if (role === 'client' || peers.length) {
     // Nur beim Synchronisieren der Systemuhr folgen; solo bleibt der Takt exakt auf der Audio-Uhr
     M += clamp((m - M) * 0.05, -5e-6, 5e-6);
@@ -145,7 +147,7 @@ async function requestWake() {
 function engineStart() {
   if (engineRunning) return;
   engineRunning = true;
-  M = null; calibN = 0; calibSum = 0; lastPerf = performance.now();
+  M = null; calibN = 0; calibSum = 0; calibTicks = coldAudio() ? 24 : 6; lastPerf = performance.now();
   queue.length = 0; V.cur = null; V.ripples.length = 0;
   document.body.classList.add('running');
   keepAlive.play().catch(() => {});
@@ -169,8 +171,10 @@ async function start() {
   if (role === 'client' || S.running) return;
   initAudio();
   await ctx.resume();
+  // Beim ersten Start (kalter AudioContext) mehr Vorlauf, damit Master und Clients sauber einschwingen
+  const lead = coldAudio() ? 900 : 300;
   Object.assign(G, { run: true, bpm: S.bpm, beats: S.beats, subdiv: S.subdiv,
-    anchorPerf: performance.now() + 300, anchorStep: 0, anchorK: 0 });
+    anchorPerf: performance.now() + lead, anchorStep: 0, anchorK: 0 });
   S.running = true;
   engineStart();
   broadcast();

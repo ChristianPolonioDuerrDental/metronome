@@ -184,8 +184,8 @@ function clientOpened(l) {
   lockControls(true);
   clockTimer = makeTimer(() => {
     if (l.ch.readyState !== 'open') return;
-    // Anfangs schnell (alle 250 ms) für einen raschen ersten Abgleich, danach jede Sekunde
-    if (pingCount < 12 || pingCount % 4 === 0) l.ch.send(JSON.stringify({ t: 'p', c: performance.now() }));
+    // Anfangs schnell (alle 250 ms, 16 Messungen) für einen belastbaren ersten Abgleich, danach jede Sekunde
+    if (pingCount < 16 || pingCount % 4 === 0) l.ch.send(JSON.stringify({ t: 'p', c: performance.now() }));
     pingCount++;
   }, 250);
   updateSyncUI();
@@ -212,18 +212,30 @@ function clientApply() {
   if (engineRunning) retarget(); else engineStart();
 }
 
-// Uhrenabgleich: Stichprobe mit der kürzesten Laufzeit ist am wenigsten durch Netzwerkjitter verfälscht
+// Uhrenabgleich: Stichproben mit kurzer Laufzeit sind am wenigsten durch Netzwerkjitter verfälscht.
+// Der Offset ist der Median der schnellsten Hälfte; so beeinflusst ein einzelner asymmetrischer Ausreißer ihn kaum.
+const MIN_SAMPLES = 8, MAX_SAMPLES = 16, JUMP_MS = 4;
+function estimate() {
+  const best = [...samples].sort((a, b) => a.rtt - b.rtt).slice(0, Math.max(3, samples.length >> 1));
+  const offs = best.map((s) => s.off).sort((a, b) => a - b);
+  return { off: offs[offs.length >> 1], rtt: best[0].rtt };
+}
+
 function onPong(m) {
-  const r = performance.now(), rtt = r - m.c, off = m.m - (m.c + r) / 2;
-  samples.push({ rtt, off });
-  if (samples.length > 8) samples.shift();
-  const best = samples.reduce((a, b) => (b.rtt <= a.rtt ? b : a));
+  const r = performance.now();
+  samples.push({ rtt: r - m.c, off: m.m - (m.c + r) / 2 });
+  if (samples.length > MAX_SAMPLES) samples.shift();
+  if (samples.length < MIN_SAMPLES && clock.offset === null) return;
+  const best = estimate();
   if (clock.offset === null) {
-    if (samples.length < 4) return;
     clock.offset = best.off;
     clientApply();
+  } else if (Math.abs(best.off - clock.offset) > JUMP_MS) {
+    // Großer Fehler (z. B. aus der Anlaufphase der Verbindung): sofort korrigieren statt minutenlang nachzuführen
+    clock.offset = best.off;
+    if (engineRunning) retarget();
   } else {
-    clock.offset += clamp(best.off - clock.offset, -0.5, 0.5);   // langsam nachführen, kein Sprung
+    clock.offset += clamp(best.off - clock.offset, -0.5, 0.5);   // kleine Drift langsam nachführen, kein Sprung
   }
   clock.rtt = best.rtt;
   updateSyncUI();
@@ -470,11 +482,12 @@ $('clientLeave').addEventListener('click', () => { leaveClient(); dlg.close(); }
 let inviteCode = '';
 $('joinGo').addEventListener('click', () => { unlockAudio(); doOffer(inviteCode); });
 $('joinCancel').addEventListener('click', () => { inviteCode = ''; dlg.close(); });
-(() => {
+function handleInvite() {
   const m = location.hash.match(/[#&]join=([^&]+)/);
   if (!m) return;
   history.replaceState(null, '', location.pathname + location.search);   // Code nicht in der Adresszeile/Historie belassen
-  dlg.showModal();
+  stopScan();
+  if (!dlg.open) dlg.showModal();
   try {
     inviteCode = decodeURIComponent(m[1]);
     decodeSignal(inviteCode);
@@ -484,6 +497,9 @@ $('joinCancel').addEventListener('click', () => { inviteCode = ''; dlg.close(); 
     show('home');
     setMsg('Der Einladungslink ist ungültig.');
   }
-})();
+}
+handleInvite();
+// Ist die App schon geöffnet, lädt der Browser sie beim Scannen nicht neu, sondern ändert nur den Hash
+window.addEventListener('hashchange', handleInvite);
 
 updateSyncUI();

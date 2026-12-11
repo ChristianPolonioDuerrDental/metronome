@@ -313,6 +313,35 @@ $('tap').addEventListener('pointerdown', (e) => {
   tapRegister(e.timeStamp);   // Ereigniszeit statt Zeit im Handler: unabhängig von Verzögerungen
 });
 
+// Tempo per Ziehen auf der BPM-Zahl: nach oben schneller, nach unten langsamer.
+// Bewusst fein abgestuft (ein BPM pro DRAG_PX Pixel), deutlich langsamer als der Regler.
+const DRAG_PX = 14, DRAG_DEADZONE = 4;
+(() => {
+  const el = $('bpmValue');
+  let start = null;
+  el.addEventListener('pointerdown', (e) => {
+    if (role === 'client') return;
+    start = { y: e.clientY, bpm: S.bpm, active: false, id: e.pointerId };
+    el.setPointerCapture(e.pointerId);
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!start || e.pointerId !== start.id) return;
+    const dy = start.y - e.clientY;
+    if (!start.active) {
+      if (Math.abs(dy) < DRAG_DEADZONE) return;
+      start.active = true;
+      el.classList.add('dragging');
+    }
+    setBpm(start.bpm + Math.trunc(dy / DRAG_PX));
+  });
+  const end = (e) => {
+    if (!start || e.pointerId !== start.id) return;
+    start = null;
+    el.classList.remove('dragging');
+  };
+  ['pointerup', 'pointercancel'].forEach((ev) => el.addEventListener(ev, end));
+})();
+
 document.addEventListener('keydown', (e) => {
   if (e.code === 'Space') { e.preventDefault(); S.running ? stop() : start(); }
   else if (e.key === 'ArrowUp' || e.key === 'ArrowRight') setBpm(S.bpm + (e.shiftKey ? 10 : 1));

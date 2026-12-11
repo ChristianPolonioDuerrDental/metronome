@@ -47,7 +47,9 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .readout { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); text-align: center; pointer-events: none; }
 body[data-theme="pendulum"] .readout { top: 18%; }
 body[data-theme="beam"] .readout { top: 28%; }
-.bpm { font-size: clamp(4rem, 17vw, 6.5rem); font-weight: 200; letter-spacing: -0.04em; line-height: 1; font-variant-numeric: tabular-nums; text-shadow: 0 0 30px color-mix(in srgb, var(--accent) 40%, transparent); }
+.bpm { font-size: clamp(4rem, 17vw, 6.5rem); font-weight: 200; letter-spacing: -0.04em; line-height: 1; font-variant-numeric: tabular-nums; text-shadow: 0 0 30px color-mix(in srgb, var(--accent) 40%, transparent); display: inline-block; padding: 6px 28px; pointer-events: auto; touch-action: none; cursor: ns-resize; transition: transform 0.15s, text-shadow 0.15s; }
+.bpm.dragging { transform: scale(1.06); text-shadow: 0 0 40px var(--accent); }
+body.client .bpm { pointer-events: none; cursor: default; }
 .tempo-name { margin-top: 4px; font-size: 0.8rem; letter-spacing: 0.3em; text-transform: uppercase; color: var(--muted); }
 
 .panel {

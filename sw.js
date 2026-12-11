@@ -1,4 +1,4 @@
-const CACHE = 'metronome-v9';
+const CACHE = 'metronome-v10';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'sync.js', 'vendor/qrcode.js', 'vendor/jsQR.js', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (e) => {

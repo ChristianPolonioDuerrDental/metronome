@@ -42,8 +42,10 @@ let lastPerf = 0;                  // Zeit des zuletzt behandelten Schritts (ms,
 let M = null;                      // Abbildung: Audio-Zeit (s) = performance.now()/1000 + M
 let calibN = 0, calibSum = 0;
 let calibTicks = 6;                // Messphase nach dem Start (Ticks à 25 ms), bevor Klicks eingeplant werden
+const SETTLE_TICKS = 40;           // danach (~1 s) wird die Abbildung unhörbar fein weiter zum Mittelwert geführt
 // Direkt nach dem Erzeugen/Fortsetzen des AudioContext ist die Latenz-Auskunft ungenau: länger messen
 const coldAudio = () => ctx.currentTime < 3;
+const synced = () => role === 'client' || peers.length > 0;
 
 const shift = () => (role === 'client' ? clock.offset || 0 : 0);
 const stepMs = () => 60000 / G.bpm / G.subdiv;
@@ -114,11 +116,14 @@ function scheduler() {
   // Die Abbildung wird zuerst über mehrere Messungen gemittelt (Rauschen der Audio-Uhr) und danach
   // nur noch minimal nachgeführt, damit sie weder das Tempo verfälscht noch Jitter erzeugt.
   const m = sampleM();
-  if (calibN < calibTicks) {
+  if (calibN < SETTLE_TICKS) {
     calibSum += m; calibN++;
-    M = calibSum / calibN;
+    const mean = calibSum / calibN;
+    // Solo genügt eine einzige Messung, damit der erste Klick sofort kommt; die Feinabstimmung läuft dann
+    // in Schritten von höchstens 0,5 ms pro Tick nach, falls später Geräte dazukommen.
+    if (calibN <= calibTicks) M = mean; else M += clamp(mean - M, -5e-4, 5e-4);
     if (calibN < calibTicks) return;
-  } else if (role === 'client' || peers.length) {
+  } else if (synced()) {
     // Nur beim Synchronisieren der Systemuhr folgen; solo bleibt der Takt exakt auf der Audio-Uhr
     M += clamp((m - M) * 0.05, -5e-6, 5e-6);
   }
@@ -147,7 +152,7 @@ async function requestWake() {
 function engineStart() {
   if (engineRunning) return;
   engineRunning = true;
-  M = null; calibN = 0; calibSum = 0; calibTicks = coldAudio() ? 24 : 6; lastPerf = performance.now();
+  M = null; calibN = 0; calibSum = 0; calibTicks = !synced() ? 1 : coldAudio() ? 24 : 6; lastPerf = performance.now();
   queue.length = 0; V.cur = null; V.ripples.length = 0;
   document.body.classList.add('running');
   keepAlive.play().catch(() => {});
@@ -171,8 +176,9 @@ async function start() {
   if (role === 'client' || S.running) return;
   initAudio();
   await ctx.resume();
-  // Beim ersten Start (kalter AudioContext) mehr Vorlauf, damit Master und Clients sauber einschwingen
-  const lead = coldAudio() ? 900 : 300;
+  // Solo: praktisch sofort. Mit verbundenen Clients Vorlauf, damit das Raster rechtzeitig dort ankommt
+  // (bei kaltem AudioContext mehr, damit die Kalibrierung abgeschlossen ist).
+  const lead = !peers.length ? 40 : coldAudio() ? 900 : 300;
   Object.assign(G, { run: true, bpm: S.bpm, beats: S.beats, subdiv: S.subdiv,
     anchorPerf: performance.now() + lead, anchorStep: 0, anchorK: 0 });
   S.running = true;
@@ -279,6 +285,11 @@ $('volume').addEventListener('input', (e) => {
   persist();
 });
 $('play').addEventListener('click', () => (S.running ? stop() : start()));
+// Audio schon bei der ersten Berührung wecken, damit der erste Play-Klick ohne Kaltstart sofort anspringt
+document.addEventListener('pointerdown', () => {
+  initAudio();
+  if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+}, { once: true });
 
 /* Tap-Tempo: robust gegen Ausreißer.
    - Schätzung per Theil-Sen (Median aller paarweisen Schlag-Abstände) über die letzten 12 Taps:
